@@ -1,0 +1,15 @@
+[Unit]
+Description=On-demand disposable XFCE desktop
+Requires=dev-view.socket
+After=dev-view.socket
+[Service]
+User=dev-view
+WorkingDirectory=/srv/dev-workspace
+RuntimeDirectory=dev-view
+RuntimeDirectoryMode=0700
+Environment=XDG_RUNTIME_DIR=/run/dev-view
+ExecStart=/opt/dev-mcp/venv/bin/python /opt/dev-mcp/view.py --serve
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+UMask=0077

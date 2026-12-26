@@ -1,0 +1,19 @@
+[Unit]
+Description=Loopback MCP for disposable VM
+Requires=dev-view.socket
+After=dev-view.socket
+[Service]
+User=dev-mcp
+WorkingDirectory=/opt/dev-mcp
+StateDirectory=dev-requests
+StateDirectoryMode=0700
+ExecStart=/opt/dev-mcp/venv/bin/python /opt/dev-mcp/server.py
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/dev-workspace
+UMask=0077
+[Install]
+WantedBy=multi-user.target

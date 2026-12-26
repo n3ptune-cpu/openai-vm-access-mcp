@@ -1,0 +1,19 @@
+[Unit]
+Description=Outbound Secure MCP Tunnel
+After=network-online.target dev-mcp.service
+Wants=network-online.target dev-mcp.service
+PartOf=dev-mcp.service
+[Service]
+User=dev-relay
+WorkingDirectory=/var/lib/dev-relay
+EnvironmentFile=/etc/dev-relay.env
+ExecStartPre=/usr/bin/python3 /opt/dev-mcp/wait.py
+ExecStart=/usr/local/bin/tunnel-client run
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+UMask=0077
+[Install]
+WantedBy=multi-user.target
