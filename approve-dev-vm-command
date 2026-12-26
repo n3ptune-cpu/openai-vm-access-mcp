@@ -1,0 +1,280 @@
+#!/usr/bin/python3
+import datetime
+import json
+import os
+import re
+import selectors
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+BASE = "/var/lib/dev-vm-command-runner"
+REQUESTS = BASE + "/requests-v2"
+RESULTS = BASE + "/results-v2"
+MAX_REQUEST = 16384
+MAX_OUTPUT = 65536
+TIMEOUT = 1800
+REQUEST_UID = 999
+RESULT_GID = 989
+ID_RE = re.compile(r"^[0-9a-f]{32}$")
+
+
+def load_request(request_id):
+    if not ID_RE.fullmatch(request_id):
+        raise ValueError("Invalid request ID.")
+
+    path = os.path.join(REQUESTS, request_id + ".json")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != REQUEST_UID:
+            raise ValueError("Request ownership or file type is invalid.")
+        if info.st_size > MAX_REQUEST:
+            raise ValueError("Request is too large.")
+        raw = os.read(fd, MAX_REQUEST + 1)
+    finally:
+        os.close(fd)
+
+    request = json.loads(raw.decode("utf-8"))
+    if request.get("id") != request_id:
+        raise ValueError("Request ID mismatch.")
+
+    command = request.get("command")
+    cwd = request.get("cwd")
+    created = request.get("created_at")
+
+    if not isinstance(command, str) or not command.strip() or len(command) > 8192:
+        raise ValueError("Invalid command.")
+    if not isinstance(cwd, str) or not cwd.startswith("/") or not os.path.isdir(cwd):
+        raise ValueError("Working directory must be an existing absolute directory.")
+    if not isinstance(created, str):
+        raise ValueError("Missing request timestamp.")
+
+    timestamp = datetime.datetime.fromisoformat(created)
+    age = (datetime.datetime.now(datetime.timezone.utc) -
+           timestamp.astimezone(datetime.timezone.utc)).total_seconds()
+    if age < -60 or age > 1800:
+        raise ValueError("Request has expired (30-minute limit).")
+
+    # Verify the directory is traversable by the execution account.
+    check = subprocess.run(
+        ["/usr/sbin/runuser", "-u", "llm-user", "--", "test", "-x", cwd],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL
+    )
+    if check.returncode != 0:
+        raise ValueError("Working directory is not accessible to llm-user.")
+
+    return request
+
+
+def save_result(request_id, result):
+    destination = os.path.join(RESULTS, request_id + ".json")
+    fd, temporary = tempfile.mkstemp(prefix=".result-", dir=RESULTS)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(result, handle, ensure_ascii=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chown(temporary, 0, RESULT_GID)
+        os.chmod(temporary, 0o640)
+        os.replace(temporary, destination)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def list_requests():
+    for name in sorted(os.listdir(REQUESTS)):
+        if not name.endswith(".json"):
+            continue
+        request_id = name[:-5]
+        if not ID_RE.fullmatch(request_id):
+            continue
+        try:
+            request = load_request(request_id)
+            print(request_id, json.dumps(request["command"][:100]))
+        except Exception as exc:
+            print(request_id, "[invalid request:", str(exc) + "]")
+
+
+def decide(request_id, approve, automatic=False):
+    request = load_request(request_id)
+    if automatic:
+        import runpy
+        policy_path = "/usr/local/sbin/dev-vm-command-policy-worker"
+        module = runpy.run_path(policy_path)
+        allowed, reason = module["classify"](
+            request["command"], request["cwd"], module["load_policy"]()
+        )
+        if not allowed:
+            print("Automatic approval denied:", reason)
+            return
+        print("Automatic policy approval:", reason)
+
+    print("\nREQUEST:", request_id)
+    print("Working directory:", json.dumps(request["cwd"]))
+    print("Exact command (JSON-escaped):")
+    print(json.dumps(request["command"], ensure_ascii=True))
+    print("\nThis runs as llm-user, without root privileges.")
+    print("It can still access the network and anything llm-user can access.")
+
+    expected = "APPROVE" if approve else "REJECT"
+    if automatic:
+        answer = "APPROVE"
+    else:
+        try:
+            answer = input("\nType " + expected + " to confirm: ")
+        except (EOFError, KeyboardInterrupt):
+            print("\nCancelled.")
+            return
+
+    if answer != expected:
+        print("Confirmation did not match. Nothing executed.")
+        return
+
+    request_path = os.path.join(REQUESTS, request_id + ".json")
+    try:
+        os.unlink(request_path)
+    except FileNotFoundError:
+        print("Request was already removed. Nothing executed.")
+        return
+
+    if not approve:
+        save_result(request_id, {
+            "id": request_id,
+            "status": "rejected",
+            "finished_at": datetime.datetime.now(datetime.timezone.utc).isoformat()
+        })
+        print("Request rejected.")
+        return
+
+    unit = "dev-vm-command-" + request_id
+    argv = [
+        "/usr/bin/systemd-run",
+        "--system", "--wait", "--pipe", "--collect", "--quiet",
+        "--unit=" + unit,
+        "--property=User=llm-user",
+        "--property=Group=claude",
+        "--property=NoNewPrivileges=yes",
+        "--property=CapabilityBoundingSet=",
+        "--property=WorkingDirectory=" + request["cwd"],
+        "--property=RuntimeMaxSec=" + str(TIMEOUT) + "s",
+        "--property=KillMode=control-group",
+        "--property=TimeoutStopSec=5s",
+        "--property=SendSIGKILL=yes",
+        "--",
+        "/bin/bash", "--noprofile", "--norc", "-c", request["command"]
+    ]
+
+    print("\nExecuting in a dedicated systemd cgroup.")
+    print("Maximum runtime:", TIMEOUT, "seconds.")
+    started = time.monotonic()
+    process = subprocess.Popen(
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True
+    )
+
+    captured = bytearray()
+    total_output = 0
+    timed_out = False
+    pipe_open = True
+    os.set_blocking(process.stdout.fileno(), False)
+
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ)
+        outer_deadline = started + TIMEOUT + 20
+
+        while pipe_open or process.poll() is None:
+            if time.monotonic() >= outer_deadline and process.poll() is None:
+                timed_out = True
+                subprocess.run(
+                    ["/usr/bin/systemctl", "stop", unit],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10
+                )
+                break
+
+            events = selector.select(0.1) if pipe_open else []
+            for key, _ in events:
+                try:
+                    chunk = os.read(key.fd, 8192)
+                except BlockingIOError:
+                    continue
+
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    pipe_open = False
+                    break
+
+                total_output += len(chunk)
+                remaining = MAX_OUTPUT - len(captured)
+                if remaining > 0:
+                    captured.extend(chunk[:remaining])
+
+            if not pipe_open and process.poll() is not None:
+                break
+
+    if process.poll() is None:
+        process.wait(timeout=15)
+
+    duration = round(time.monotonic() - started, 3)
+    if duration >= TIMEOUT:
+        timed_out = True
+
+    output = captured.decode("utf-8", errors="replace")
+    truncated = total_output > len(captured)
+
+    result = {
+        "id": request_id,
+        "status": "timed_out" if timed_out else "completed",
+        "exit_code": process.returncode,
+        "duration_seconds": duration,
+        "output": output,
+        "output_truncated": truncated,
+        "output_bytes_total": total_output,
+        "finished_at": datetime.datetime.now(datetime.timezone.utc).isoformat()
+    }
+    save_result(request_id, result)
+
+    print("\nFinished. Exit code:", process.returncode)
+    if timed_out:
+        print("The runtime limit was reached; systemd stopped the service cgroup.")
+    print("Result saved for retrieval through MCP.")
+
+
+def main():
+    if os.geteuid() != 0:
+        print("Run this utility as root.", file=sys.stderr)
+        return 1
+
+    if len(sys.argv) == 2 and sys.argv[1] == "list":
+        list_requests()
+        return 0
+
+    if len(sys.argv) == 3 and sys.argv[1] in ("approve", "reject", "auto"):
+        decide(
+            sys.argv[2],
+            sys.argv[1] in ("approve", "auto"),
+            automatic=(sys.argv[1] == "auto")
+        )
+        return 0
+
+    print("Usage:")
+    print("  approve-dev-vm-command list")
+    print("  approve-dev-vm-command approve REQUEST_ID")
+    print("  approve-dev-vm-command reject REQUEST_ID")
+    print("  approve-dev-vm-command auto REQUEST_ID")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

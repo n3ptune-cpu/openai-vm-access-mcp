@@ -1,0 +1,17 @@
+[Unit]
+PartOf=dev-vm-stack.target
+Description=Dev VM Machine-Wide Command Approval Policy
+After=dev-vm-mcp.service
+Wants=dev-vm-mcp.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/dev-vm-command-policy-worker
+Restart=always
+RestartSec=2
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

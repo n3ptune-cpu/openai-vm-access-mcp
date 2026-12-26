@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "auto_approve": {
+    "go": [
+      "build",
+      "test",
+      "vet",
+      "fmt",
+      "run",
+      "mod",
+      "version",
+      "env",
+      "list"
+    ],
+    "python_executables": [
+      "python",
+      "python3"
+    ],
+    "python_modules": [
+      "pytest",
+      "unittest",
+      "compileall",
+      "venv"
+    ],
+    "git": [
+      "add",
+      "commit",
+      "status",
+      "diff",
+      "log",
+      "show",
+      "branch",
+      "switch",
+      "checkout",
+      "restore",
+      "merge",
+      "rebase",
+      "tag",
+      "fetch",
+      "pull",
+      "rev-parse",
+      "ls-files",
+      "blame"
+    ],
+    "network": [
+      "curl",
+      "wget",
+      "speedtest",
+      "speedtest-cli"
+    ],
+    "build": [
+      "make",
+      "cmake",
+      "ninja",
+      "gcc",
+      "g++",
+      "clang",
+      "clang++",
+      "rustc",
+      "cargo",
+      "node",
+      "npm",
+      "pnpm",
+      "yarn"
+    ],
+    "workspace_file_ops": [
+      "mkdir",
+      "touch",
+      "cp",
+      "mv",
+      "rm",
+      "rmdir"
+    ],
+    "diagnostics": [
+      "ls",
+      "find",
+      "grep",
+      "rg",
+      "cat",
+      "head",
+      "tail",
+      "stat",
+      "file",
+      "du",
+      "sha256sum",
+      "which",
+      "env",
+      "ps",
+      "df",
+      "fastfetch"
+    ]
+  },
+  "always_require_approval": [
+    "git push",
+    "package installation",
+    "system configuration",
+    "privileged operations",
+    "arbitrary shell scripts",
+    "shell operators, pipes, redirections, substitutions, and command chaining"
+  ]
+}

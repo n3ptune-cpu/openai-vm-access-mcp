@@ -1,0 +1,234 @@
+#!/usr/bin/python3
+"""Root-owned policy worker for Dev VM command requests."""
+import datetime, json, os, re, shlex, stat, subprocess, sys, time
+
+BASE = "/var/lib/dev-vm-command-runner"
+REQUESTS = BASE + "/requests-v2"
+RUNNER = "/usr/local/sbin/approve-dev-vm-command"
+POLICY = "/etc/dev-vm-command-runner/policy.json"
+REQUEST_UID = 999
+MAX_REQUEST = 16384
+ID_RE = re.compile(r"^[0-9a-f]{32}$")
+POLL_SECONDS = 1.0
+FORBIDDEN = set("\n\r;&|<>$~{}" + chr(96) + "*?[]")
+
+def load_policy():
+    with open(POLICY, "r", encoding="utf-8") as f:
+        p = json.load(f)
+    if p.get("version") != 1 or not isinstance(p.get("auto_approve"), dict):
+        raise ValueError("Unsupported or malformed policy")
+    return p["auto_approve"]
+
+def read_request(rid):
+    if not ID_RE.fullmatch(rid):
+        return None
+    path = os.path.join(REQUESTS, rid + ".json")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != REQUEST_UID or st.st_size > MAX_REQUEST:
+            return None
+        raw = os.read(fd, MAX_REQUEST + 1)
+    finally:
+        os.close(fd)
+    try:
+        req = json.loads(raw.decode("utf-8"))
+        if req.get("id") != rid:
+            return None
+        created = datetime.datetime.fromisoformat(req["created_at"])
+        age = (datetime.datetime.now(datetime.timezone.utc) -
+               created.astimezone(datetime.timezone.utc)).total_seconds()
+        cwd = req.get("cwd")
+        if age < -60 or age > 1800 or not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
+            return None
+        workspace = os.path.realpath("/home/llm-user/workspace")
+        resolved_cwd = os.path.realpath(cwd)
+        if os.path.commonpath([workspace, resolved_cwd]) != workspace:
+            return None
+        return req
+    except Exception:
+        return None
+
+def in_workspace(path, cwd):
+    root = os.path.realpath("/home/llm-user/workspace")
+    target = os.path.realpath(path if os.path.isabs(path) else os.path.join(cwd, path))
+    try:
+        return os.path.commonpath([root, target]) == root
+    except ValueError:
+        return False
+
+def network_outputs_safe(exe, args, cwd):
+    """Ensure explicit network-tool output destinations stay in the workspace."""
+    value_options = {
+        "curl": {"-o", "--output", "--output-dir", "--libcurl", "--trace",
+                "--trace-ascii", "--dump-header", "--cookie-jar", "--etag-save", "--stderr"},
+        "wget": {"-O", "--output-document", "-P", "--directory-prefix",
+                 "-o", "--output-file", "--warc-file", "--hsts-file", "--save-cookies"}
+    }
+    options = value_options.get(exe, set())
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        matched = False
+        for opt in options:
+            if arg == opt:
+                if i + 1 >= len(args):
+                    return False
+                destination = args[i + 1]
+                i += 1
+                matched = True
+                if destination == "-":
+                    continue
+                if not in_workspace(destination, cwd):
+                    return False
+                break
+            if arg.startswith(opt + "="):
+                destination = arg[len(opt) + 1:]
+                matched = True
+                if destination != "-" and not in_workspace(destination, cwd):
+                    return False
+                break
+        if not matched and exe == "curl" and arg.startswith("-o") and arg != "-o":
+            destination = arg[2:]
+            if destination.startswith("="):
+                destination = destination[1:]
+            if destination != "-" and not in_workspace(destination, cwd):
+                return False
+        if not matched and exe == "wget" and len(arg) > 2 and arg[:2] in ("-O", "-P", "-o"):
+            destination = arg[2:]
+            if destination.startswith("="):
+                destination = destination[1:]
+            if destination != "-" and not in_workspace(destination, cwd):
+                return False
+        i += 1
+    return True
+
+
+def routine(cmd):
+    # Only complete, literal commands. No variable expansion, redirection or quoting.
+    if not isinstance(cmd,str) or not re.fullmatch(r"[a-zA-Z0-9_.,:/ =+@%|&;-]{1,2048}",cmd):
+        return False
+    if cmd.count('|')>4 or cmd.count(';')+cmd.count('&&')>6: return False
+    for part in re.split(r";|&&",cmd):
+        for i,stage in enumerate(part.split('|')):
+            argv=stage.split()
+            if not argv or any('&' in word for word in argv): return False
+            exe, a=argv[0],argv[1:]
+            if not i and not a and exe in ('pwd','whoami','id','hostname','uptime','date','nproc','uname'): continue
+            if not i and a==['--version'] and exe in ('python','python3','node','npm','git','chromium','curl','pip','pip3'): continue
+            if not i and (exe,a) in [('uname',['-a']),('free',['-h']),('df',['-h']),('ip',['-br','a']),('ip',['route']),('git',['status']),('git',['status','--short']),('git',['diff','--stat'])]: continue
+            if not i and exe=='systemctl' and len(a)==2 and a[0] in ('is-active','is-enabled') and re.fullmatch(r'(dev-vm-(mcp|tunnel|command-policy)(\.service)?|dev-vm-stack\.target|nsx-view\.socket|ssh(\.service)?)',a[1]):continue
+            if not i and exe=='ls' and all(re.fullmatch(r'-[lahtrd]+',x) or (not x.startswith(('-','/')) and '..' not in x.split('/')) for x in a):continue
+            if i and ((exe in ('head','tail') and (not a or len(a)==2 and a[0]=='-n' and a[1].isdigit())) or (exe=='wc' and a==['-l']) or (exe=='grep' and len(a)==1 and not a[0].startswith('-'))): continue
+            return False
+    return True
+
+def classify(command, cwd, p):
+    try:
+        workspace = os.path.realpath("/home/llm-user/workspace")
+        resolved_cwd = os.path.realpath(cwd)
+        if os.path.commonpath([workspace, resolved_cwd]) != workspace:
+            return False, "working directory is outside workspace"
+    except (TypeError, ValueError):
+        return False, "invalid working directory"
+    if not isinstance(command, str) or not command.strip() or len(command) > 8192:
+        return False, "invalid command"
+    if routine(command): return True, "literal routine diagnostics"
+    if any(c in FORBIDDEN for c in command):
+        return False, "shell syntax, globbing, or expansion requires approval"
+    try:
+        argv = shlex.split(command, posix=True)
+    except ValueError:
+        return False, "unsafe command syntax"
+    if not argv:
+        return False, "empty command"
+    exe, args = os.path.basename(argv[0]), argv[1:]
+
+    if exe == "go" and args and args[0] in p.get("go", []):
+        if args[0] == "env" and "-w" in args[1:]:
+            return False, "global Go environment changes require approval"
+        if args[0] == "mod" and len(args) > 1 and args[1] == "download":
+            return False, "Go dependency downloads require approval"
+        return True, "Go development command"
+
+    if exe in p.get("python_executables", []):
+        if not args:
+            return False, "interactive Python requires approval"
+        if args[0] == "-m":
+            ok = len(args) > 1 and args[1] in p.get("python_modules", [])
+            return ok, "approved Python module" if ok else "Python module requires approval"
+        if args[0].startswith("-"):
+            return False, "Python interpreter flags require approval"
+        return True, "Python script execution"
+
+    if exe == "git" and args and not args[0].startswith("-"):
+        if args[0] == "push":
+            return False, "git push always requires approval"
+        if args[0] in p.get("git", []):
+            return True, "approved Git operation"
+
+    if exe in p.get("network", []):
+        if exe in ("curl", "wget") and not network_outputs_safe(exe, args, cwd):
+            return False, "network output paths must stay inside the workspace"
+        return True, "approved network utility"
+
+    if exe in p.get("build", []):
+        if exe == "node" and args and args[0] in ("-e","--eval","-p","--print"):
+            return False, "inline Node execution requires approval"
+        if exe in ("npm","pnpm","yarn") and args and args[0] in ("install","add","remove","uninstall","update"):
+            return False, "package installation requires approval"
+        if exe == "cargo" and args and args[0] in ("install","add","remove","update"):
+            return False, "package installation requires approval"
+        return True, "approved build/runtime tool"
+
+    if exe in p.get("workspace_file_ops", []):
+        paths = [a for a in args if not a.startswith("-") and a != "--"]
+        if not paths or not all(in_workspace(x, cwd) for x in paths):
+            return False, "file operation outside workspace or ambiguous"
+        return True, "workspace-scoped file operation"
+
+    if exe in p.get("diagnostics", []):
+        if exe == "env" and args:
+            return False, "env command execution requires approval"
+        if exe == "find" and any(x in ("-exec","-execdir","-delete","-ok","-okdir") for x in args):
+            return False, "find execution/deletion flags require approval"
+        if exe in ("sed", "awk"):
+            return False, "programmable text-processing commands require approval"
+        return True, "diagnostic command"
+
+    return False, "command is not in the automatic allowlist"
+
+def main():
+    if os.geteuid() != 0:
+        print("Worker must run as root", file=sys.stderr)
+        return 1
+    policy = load_policy()
+    print("Dev VM command policy worker active", flush=True)
+    while True:
+        try:
+            for name in sorted(os.listdir(REQUESTS)):
+                if not name.endswith(".json"):
+                    continue
+                rid = name[:-5]
+                req = read_request(rid)
+                if req is None:
+                    continue
+                allowed, reason = classify(req.get("command"), req.get("cwd"), policy)
+                if not allowed:
+                    continue
+                try:
+                    r = subprocess.run([RUNNER,"auto",rid], stdin=subprocess.DEVNULL,
+                        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        timeout=1900, check=False)
+                    print("Auto-approved", rid, "-", reason, "runner exit", r.returncode, flush=True)
+                except subprocess.TimeoutExpired:
+                    print("Runner timed out for", rid, flush=True)
+        except Exception as e:
+            print("Worker loop error:", repr(e), flush=True)
+        time.sleep(POLL_SECONDS)
+
+if __name__ == "__main__":
+    sys.exit(main())

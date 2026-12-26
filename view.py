@@ -2,7 +2,7 @@
 import base64, json, os, re, socket, subprocess as sp, sys, time, tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
-SOCK='/run/dev-view.sock'
+SOCK='/run/nsx-view.sock'
 def rpc(action,value='',x=0,y=0):
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(45)

@@ -1,0 +1,7 @@
+[Unit]
+Description=Dev VM MCP Stack (policy, MCP server, secure tunnel)
+Wants=dev-vm-command-policy.service dev-vm-mcp.service dev-vm-tunnel.service
+After=dev-vm-command-policy.service dev-vm-mcp.service dev-vm-tunnel.service
+
+[Install]
+WantedBy=multi-user.target

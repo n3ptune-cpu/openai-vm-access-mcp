@@ -17,16 +17,16 @@ This is a single-operator example. Anyone able to invoke the desktop tools can t
 
 Use an isolated guest with a dedicated firewall segment. Block management networks, other private systems and cloud metadata from the guest on IPv4 and IPv6. Allow only the DNS, updates, HTTPS and other destinations needed. Do not attach privileged containers, Docker sockets, SSH agents, shared folders or production data. Protect the hypervisor independently.
 
-This example does not implement per-user authorization, a hardened filesystem sandbox or protection against hostile local processes. File checks reject basic traversal and symlinks but concurrent filesystem changes can race checks. Reviewed commands run as the MCP account and can modify queue data. Do not grant that account sudo. Keep secrets in the separate relay service. Limit CPU, memory and disk on the VM. Snapshot before a session and reset afterwards.
+This example does not implement per-user authorization, a hardened filesystem sandbox or protection against hostile local processes. File checks reject basic traversal and symlinks but concurrent filesystem changes can race checks. Approved jobs and XFCE run as llm-user. The separate nsx-mcp account writes requests. A root worker launches restricted transient jobs and records results. Never grant llm-user, nsx-mcp or nsx-relay sudo. Automatic script and build execution implies guest shell access. Keep secrets in the separate relay service. Limit CPU, memory and disk on the VM. Snapshot before a session and reset afterwards.
 
 ## Emergency disconnect
 
 From an independent VM administrator console, stop the relay first.
 
 ```bash
-systemctl disable --now dev-tunnel.service
-systemctl stop dev-mcp.service dev-view.socket dev-view.service
-systemctl disable dev-mcp.service dev-view.socket
+systemctl stop dev-vm-tunnel.service
+systemctl disable --now dev-vm-stack.target nsx-view.socket
+systemctl stop dev-vm-command-policy.service dev-vm-mcp.service nsx-view.service
 ```
 
 Revoke the runtime key in Platform, remove the tunnel and remove or disable the ChatGPT connection. Removing a local plugin alone does not revoke a tunnel. If access was unexpected, preserve logs, review sessions, rotate any exposed credentials and rebuild from a trusted snapshot. For permanent removal, destroy the dedicated VM after exporting only the work you need.

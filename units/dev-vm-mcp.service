@@ -1,0 +1,22 @@
+[Unit]
+Description=Dev VM Workspace MCP
+After=network.target nsx-view.socket
+Requires=nsx-view.socket
+PartOf=dev-vm-stack.target
+[Service]
+User=nsx-mcp
+Group=nsx-mcp
+UMask=0007
+Environment=HOME=/var/lib/nsx-mcp
+StateDirectory=nsx-mcp
+StateDirectoryMode=0700
+ProtectHome=tmpfs
+BindPaths=/home/llm-user/workspace:/srv/nsx-workspace
+ProtectSystem=strict
+ReadWritePaths=/srv/nsx-workspace /var/lib/dev-vm-command-runner/requests-v2
+NoNewPrivileges=true
+PrivateTmp=true
+WorkingDirectory=/opt/nsx-dev-vm
+ExecStart=/opt/nsx-dev-vm/venv/bin/python -I /opt/nsx-dev-vm/server.py
+Restart=on-failure
+RestartSec=5

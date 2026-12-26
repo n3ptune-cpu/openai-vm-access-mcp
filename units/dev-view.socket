@@ -1,9 +1,0 @@
-[Unit]
-Description=Private XFCE control socket
-[Socket]
-ListenStream=/run/dev-view.sock
-SocketUser=dev-mcp
-SocketMode=0600
-RemoveOnStop=yes
-[Install]
-WantedBy=sockets.target

@@ -1,0 +1,19 @@
+[Unit]
+Description=Dev VM graphical worker
+Requires=nsx-view.socket
+After=nsx-view.socket
+[Service]
+User=llm-user
+Group=claude
+WorkingDirectory=/home/llm-user/workspace
+RuntimeDirectory=nsx-view
+RuntimeDirectoryMode=0700
+Environment=XDG_RUNTIME_DIR=/run/nsx-view
+Environment=XDG_CONFIG_HOME=/run/nsx-view/config
+Environment=XDG_CACHE_HOME=/run/nsx-view/cache
+Environment=XDG_DATA_HOME=/run/nsx-view/data
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true
+ExecStart=/opt/nsx-dev-vm/browser-env/bin/python -I /opt/nsx-dev-vm/view.py --serve
+TimeoutStopSec=10

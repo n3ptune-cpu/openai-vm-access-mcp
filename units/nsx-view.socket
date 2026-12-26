@@ -1,0 +1,10 @@
+[Unit]
+Description=Dev VM private graphical tools
+[Socket]
+ListenStream=/run/nsx-view.sock
+SocketUser=nsx-mcp
+SocketGroup=claude
+SocketMode=0660
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

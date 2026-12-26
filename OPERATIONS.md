@@ -16,7 +16,7 @@ Sources: [ChatGPT and API billing](https://help.openai.com/en/articles/9039756-m
 
 ## Design notes
 
-This is a portable adaptation of a Debian VM setup. The original used a broader command policy worker, a separate local approval utility and a grouped systemd target. The starter uses three exact automatic commands, a manual queue and individually enabled services. A readiness check waits for the local port before launching the relay. The relay and desktop use separate accounts. The relay key stays outside the workspace.
+The repository includes the live approval worker, command runner, policy and graphical service code. See [recovery notes](RESTORE.md) for normalized paths and service changes. A readiness check waits for the local port before launching the relay. The relay and desktop use separate accounts. The relay key stays outside the workspace.
 
 The viewer pairs image content with a tool-specific HTML resource and passes PNG data to the widget. This duplicates image bytes, so a larger display or complex image may hit serialized response limits. The default resolution is 1280 × 800. The desktop socket starts Xvfb on display 97 with Xauthority and TCP disabled. Chromium runs visibly in that session using Playwright and the system Chromium sandbox.
 
@@ -24,22 +24,22 @@ The viewer pairs image content with a tool-specific HTML resource and passes PNG
 
 | Symptom | First check |
 | --- | --- |
-| Tools absent after editing the server | Restart dev-mcp, then open the custom connection on ChatGPT web, select Refresh and start a fresh chat. Check that show_desktop_screenshot appears. |
+| Tools absent after editing the server | Restart dev-vm-mcp, then open the custom connection on ChatGPT web, select Refresh and start a fresh chat. Check that show_desktop_screenshot appears. |
 | Model sees an image but chat shows none | Explicitly request show_desktop_screenshot. Check the resource MIME type with smoke.py. Test on web to distinguish client rendering from capture problems. |
-| Tunnel cannot connect after boot | Check dev-mcp first, then the relay environment file, outbound HTTPS and tunnel associations. The local URL must end in /mcp. |
-| XFCE fails to start | Check dev-view.socket and dev-view.service logs, display 97 availability and installed X11 packages. |
+| Tunnel cannot connect after boot | Check dev-vm-mcp first, then the relay environment file, outbound HTTPS and tunnel associations. The local URL must end in /mcp. |
+| XFCE fails to start | Check nsx-view.socket and nsx-view.service logs, display 97 availability and installed X11 packages. |
 | Browser fails | Check Chromium sandbox support and Playwright compatibility. Keep sandboxing enabled. |
 | Command pending | Review the original ID from a separate administrator console. Do not submit the command twice. |
 | File inaccessible from XFCE | Inspect getfacl on the workspace and the file. Some uploads intentionally create owner-only files. Grant only the specific access required. |
 
 ```bash
-systemctl status dev-mcp dev-tunnel dev-view.socket --no-pager
-journalctl -u dev-mcp -u dev-view -u dev-tunnel -n 50 --no-pager
+systemctl status dev-vm-mcp dev-vm-tunnel nsx-view.socket --no-pager
+journalctl -u dev-vm-mcp -u nsx-view -u dev-vm-tunnel -n 50 --no-pager
 ```
 
 ## Updating and rolling back
 
-Snapshot the guest. Inspect changes locally before copying reviewed files to /opt/dev-mcp as root. Keep the environment file outside the checkout. Restart affected services, run smoke.py and refresh the ChatGPT connection. If checks fail, stop the relay and restore the snapshot. Rotate any credentials that may have been exposed. There is no automatic updater.
+Snapshot the guest. Inspect changes locally. Preserve account remapping, the policy and unit paths in install.sh. Never copy numeric IDs from the example onto another system. Keep the environment file outside the checkout. Restart affected services, run smoke.py and refresh the ChatGPT connection. If checks fail, stop the relay and restore the snapshot. Rotate any credentials that may have been exposed. There is no automatic updater.
 
 ## Test coverage
 
