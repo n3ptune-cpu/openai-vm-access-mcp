@@ -61,6 +61,7 @@ PACKAGES = [
     "x11-utils",
     "xdotool",
     "scrot",
+    "ffmpeg",
     "chromium",
     "chromium-sandbox",
     "fonts-dejavu-core",

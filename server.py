@@ -9,6 +9,7 @@ import uuid
 import secrets
 import stat
 import threading
+import subprocess
 
 from mcp.server.fastmcp import FastMCP
 
@@ -498,31 +499,63 @@ def desktop_action(action: str, x: int = 0, y: int = 0, value: str = "") -> dict
 
 from mcp.types import CallToolResult, ImageContent, ToolAnnotations
 
-_SCREEN_URI = "ui://nsx/desktop-v1.html"
+_SCREEN_URI = "ui://nsx/desktop-v2.html"
 
 @mcp.resource(_SCREEN_URI, mime_type="text/html;profile=mcp-app")
 def nsx_viewer() -> str:
     return """<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>body{margin:0;color-scheme:light dark;font:14px system-ui}img{display:block;width:100%;height:auto}button{padding:7px;margin:5px}#frame{overflow:auto;max-height:88vh}#frame.zoom img{width:auto;max-width:none}</style>
-<div id="frame"><img id="shot" alt="Waiting for the Dev VM screenshot"></div>
+<div id="status" role="status">Loading desktop…</div>
+<div id="frame"><img hidden id="shot" alt="Dev VM desktop" style="display:none"></div>
+<button id="retry">Capture again</button>
 <button id="zoom">Actual size</button><button id="full">Full screen</button>
 <script>
 const el=id=>document.getElementById(id);
+let timer, pending=0, seq=10;
+const status=message=>{el("status").textContent=message};
+function waitForCapture(){
+ clearTimeout(timer);
+ status("Loading desktop…");
+ timer=setTimeout(()=>{pending=0;status("No image received. Tap Capture again to request a fresh screenshot.")},15000);
+}
+waitForCapture();
 function render(r){
- const png=r?.content?.find(c=>c.type==="image"&&c.mimeType==="image/png")?.data || r?._meta?.png;
- if(typeof png==="string" && png.length){
- el("shot").src="data:image/png;base64,"+png;
- el("shot").alt="Dev VM desktop";
+ const item=Array.isArray(r?.content)?r.content.find(c=>c.type==="image"):null;
+ const meta=r?._meta??{};
+ const data=item?.data||meta.preview||meta.png;
+ const mime=item?.mimeType||meta.mime||"image/png";
+ if(typeof data!=="string"||!data.length||!["image/png","image/jpeg"].includes(mime)){
+   if(r?.isError){clearTimeout(timer);status("Screenshot unavailable. Check the desktop and try again.")}
+   return;
  }
+ const shot=el("shot");
+ shot.onload=()=>{clearTimeout(timer);pending=0;shot.hidden=false;shot.style.display="block";status("")};
+ shot.onerror=()=>{clearTimeout(timer);pending=0;status("Image could not be displayed. Try Capture again.")};
+ shot.src="data:"+mime+";base64,"+data;
 }
 const send=(method,params,id)=>parent.postMessage({jsonrpc:"2.0",method,params,...(id?{id}:{})},"*");
 addEventListener("message",e=>{
  if(e.source!==parent||e.data?.jsonrpc!=="2.0")return;
  const m=e.data;
  if(m.id===1&&m.result)send("ui/notifications/initialized",{});
+ if(pending&&m.id===pending){
+   pending=0;
+   render(m.result||{isError:true});
+ }
  if(m.method==="ui/notifications/tool-result")render(m.params);
 });
-const legacy=()=>render({_meta:window.openai?.toolResponseMetadata});
+const legacy=()=>render({content:window.openai?.toolOutput?.content,_meta:window.openai?.toolResponseMetadata});
+el("retry").onclick=async()=>{
+ if(pending)return;
+ waitForCapture();
+ pending=++seq;
+ const name="show_desktop_screenshot";
+ if(window.openai?.callTool){
+   try{render(await window.openai.callTool(name,{}))}
+   catch{render({isError:true})}
+   finally{pending=0}
+ }else send("tools/call",{name,arguments:{}},pending);
+};
 addEventListener("openai:set_globals",legacy);legacy();
 el("zoom").onclick=()=>{el("zoom").textContent=el("frame").classList.toggle("zoom")?"Fit to width":"Actual size"};
 el("full").onclick=()=>window.openai?.requestDisplayMode?window.openai.requestDisplayMode({mode:"fullscreen"}):send("ui/request-display-mode",{mode:"fullscreen"},2);
@@ -535,9 +568,22 @@ def show_desktop_screenshot() -> CallToolResult:
     """Use when the user asks to see or receive a Dev VM screenshot in chat. The configured desktop may also be visible in Open WebUI."""
     result = _view_call("screen")
     if result.get("error"): raise RuntimeError(result["error"])
-    png = result["png"]
-    return CallToolResult(content=[ImageContent(type="image", mimeType="image/png", data=png)],
-                          _meta={"png":png})
+    data, mime = result["png"], "image/png"
+    if len(data) > 250_000:
+        try:
+            frame = subprocess.run(
+                ["/usr/bin/ffmpeg", "-nostdin", "-loglevel", "error",
+                 "-f", "image2pipe", "-c:v", "png", "-i", "pipe:0",
+                 "-frames:v", "1", "-threads", "1", "-q:v", "4",
+                 "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"],
+                input=base64.b64decode(data), capture_output=True, timeout=6, check=True
+            ).stdout
+            if frame.startswith(b"\xff\xd8") and frame.endswith(b"\xff\xd9"):
+                data, mime = base64.b64encode(frame).decode("ascii"), "image/jpeg"
+        except (OSError, subprocess.SubprocessError):
+            pass  # The original PNG is still usable on hosts without FFmpeg.
+    return CallToolResult(content=[ImageContent(type="image", mimeType=mime, data=data)],
+                          _meta={"preview":data,"mime":mime})
 
 if __name__ == "__main__":
     mcp.run(transport="streamable-http")

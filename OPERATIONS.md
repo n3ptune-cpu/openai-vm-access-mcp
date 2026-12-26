@@ -18,7 +18,7 @@ Sources: [ChatGPT and API billing](https://help.openai.com/en/articles/9039756-m
 
 The repository includes the live approval worker, command runner, policy and graphical service code. See [recovery notes](RESTORE.md) for normalized paths and service changes. A readiness check waits for the local port before launching the relay. The relay and desktop use separate accounts. The relay key stays outside the workspace.
 
-The viewer pairs image content with a tool-specific HTML resource and passes PNG data to the widget. This duplicates image bytes, so a larger display or complex image may hit serialized response limits. The default resolution is 1280 × 800. The desktop socket starts Xvfb on display 97 with Xauthority and TCP disabled. Chromium runs visibly in that session using Playwright and the system Chromium sandbox.
+The viewer pairs image content with a tool-specific HTML resource and passes PNG or JPEG data to the widget. This duplicates image bytes, so a larger display or complex image may hit serialized response limits. The default resolution is 1280 × 800. In standalone mode the desktop socket starts Xvfb on display 97 with Xauthority and TCP disabled. Chromium runs visibly in that session using Playwright and the system Chromium sandbox.
 
 ## Troubleshooting
 

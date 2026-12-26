@@ -119,7 +119,7 @@ bash desktop-mode standalone
 
 > Use request_command to run pwd. Then use request_command for printf review-test and wait for my local review.
 
-The viewer returns PNG content for the model and registers an MCP Apps HTML resource for inline display. The widget includes actual-size and fullscreen controls. Host support varies. The older desktop_screen tool remains available for vision. No public image host is needed.
+The viewer returns a PNG or a full-resolution JPEG for larger captures and registers an MCP Apps HTML resource for inline display. The widget includes actual-size, fullscreen and Capture again controls. Host support varies. The older desktop_screen tool remains available for lossless PNG capture. No public image host is needed.
 
 ## Command review
 

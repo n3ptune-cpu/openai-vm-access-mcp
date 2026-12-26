@@ -83,5 +83,5 @@ class TestSetup(unittest.TestCase):
             self.assertIn('ui/notifications/tool-result',server.nsx_viewer())
             with patch.object(server,'_view_call',return_value={'png':'YWJj'}):
                 result=await server.mcp.call_tool(name,{})
-                self.assertEqual(result.content[0].data,result.meta['png'])
+                self.assertEqual(result.content[0].data,result.meta['preview'])
         asyncio.run(verify())

@@ -26,8 +26,12 @@ async def check():
         resource = (await c.read_resource(uri)).contents[0]
         assert resource.mimeType == "text/html;profile=mcp-app"
         result = await c.call_tool(name, {})
-        assert not result.isError and result.meta["png"] == result.content[0].data
-        png = base64.b64decode(result.meta["png"], validate=True)
+        assert not result.isError and result.meta.get("preview",result.meta.get("png")) == result.content[0].data
+        if result.content[0].mimeType == "image/jpeg":
+            assert base64.b64decode(result.content[0].data).startswith(b"\xff\xd8")
+            result = await c.call_tool("desktop_screen", {})
+            assert not result.isError
+        png = base64.b64decode(result.meta.get("preview",result.meta.get("png")), validate=True)
         assert png.startswith(b"\x89PNG\r\n\x1a\n")
         print(len(tools), "tools. PNG size", struct.unpack(">II", png[16:24]))
 

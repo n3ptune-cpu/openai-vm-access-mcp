@@ -1,0 +1,32 @@
+#!/bin/bash
+# Target the known pre-viewer-update versions only. Leave XFCE and all secrets alone.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+cd "$(dirname "$0")"
+[[ $EUID -eq 0 ]] || { echo 'Run from the root console'; exit 1; }
+base=/opt/nsx-dev-vm
+file=$base/server.py
+[[ -x /usr/bin/ffmpeg ]] || { echo 'Install ffmpeg first'; exit 1; }
+read -r digest _ < <(sha256sum "$file")
+case "$digest" in
+    6170255d1a32488cfa101f26fc431ce3d99b078bcfdcb7abccf221109dcfd1d1|c6dd56d7bf4c3fad2b493a74cb60f62b43ed9e428c97538a97272c970eed2839) ;;
+    4ca721086c2629ce886067156262dca8249bd3087e12f6a32aa40bc1d97f2f6f) echo 'Viewer already updated'; exit 0 ;;
+    *) echo 'Unrecognized server version. Refusing to overwrite local changes.'; exit 1 ;;
+esac
+backup=$(mktemp /var/backups/dev-vm-server.XXXXXXXX)
+cp -p "$file" "$backup"
+echo "Backup: $backup"
+rollback(){
+    trap - ERR
+    cp -p "$backup" "$file"
+    systemctl restart dev-vm-mcp.service
+    systemctl start dev-vm-tunnel.service
+}
+trap rollback ERR
+install -m 0644 -o root -g root server.py "$file"
+systemctl restart dev-vm-mcp.service
+"$base/wait"
+systemctl start dev-vm-tunnel.service
+runuser -u nsx-mcp -- "$base/venv/bin/python" -I - < smoke.py
+trap - ERR
+echo 'Refresh Dev VM in ChatGPT Plugins and start a fresh chat.'
