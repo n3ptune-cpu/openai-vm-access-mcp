@@ -39,7 +39,7 @@ journalctl -u dev-vm-mcp -u nsx-view -u dev-vm-tunnel -n 50 --no-pager
 
 ## Updating and rolling back
 
-Snapshot the guest. Inspect changes locally. Preserve account remapping, the policy and unit paths in install.sh. Never copy numeric IDs from the example onto another system. Keep the environment file outside the checkout. Restart affected services, run smoke.py and refresh the ChatGPT connection. If checks fail, stop the relay and restore the snapshot. Rotate any credentials that may have been exposed. There is no automatic updater.
+Snapshot the guest and use the [maintenance procedure](RESTORE.md). Run `bash install.sh --upgrade` from the reviewed checkout. Verify with `bash install.sh --check` and refresh the ChatGPT connection. If checks fail, stop the relay and restore the snapshot. Rotate any credentials that may have been exposed. There is no automatic updater.
 
 ## Test coverage
 

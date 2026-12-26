@@ -32,61 +32,45 @@ Use Debian 13 with systemd. A starting allocation of 2–4 vCPUs, 4–8 GiB RAM 
 
 Before installing, check that your ChatGPT workspace offers **Add custom MCP server** and the **Tunnel** connection option. You also need permission to create or manage a tunnel in your own OpenAI Platform organization. Availability depends on plan, workspace policy and region. See [OpenAI prerequisites](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels/).
 
-Run the following from the VM administrator console. On Debian without sudo, use a root shell. Review the files before running them.
+## 2. Create your own tunnel
+
+In [Platform tunnel settings](https://platform.openai.com/settings/organization/tunnels), create a dedicated tunnel and associate only the organization and workspace you intend to use. Generate a runtime key with the minimum permissions specified by the [Secure MCP Tunnel guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels/). Have the ID and runtime key ready for the local installer. Keep them out of Git, chats and the agent desktop.
+
+## 3. Install from an independent root console
+
+Start on a fresh amd64 or arm64 guest with a trusted, root-controlled checkout. Save a VM snapshot. Review the wrapper, Python manager, units and dependencies before running them. Do not execute root setup from an agent-writable workspace.
 
 ```bash
 apt-get update
-apt-get install -y git
+apt-get install -y git ca-certificates
 git clone https://github.com/n3ptune-cpu/openai-vm-access-mcp.git
 cd openai-vm-access-mcp
-cat install.sh
 bash install.sh
 ```
 
-The one-time installer creates separate local accounts for MCP, the desktop and the relay. It installs root-owned code under /opt/nsx-dev-vm, creates /home/llm-user/workspace and starts the local server and desktop socket. It leaves the tunnel disabled. It cannot register a ChatGPT plugin. Existing service accounts cause the installer to stop. Use a fresh snapshot for another installation.
+Enter your tunnel ID and hidden runtime key when prompted. The installer stores them in /etc/dev-vm-tunnel/runtime.env (root, mode 0600). A successful install starts and enables the stack immediately. It does not create, share or publish a plugin.
 
-## 2. Verify locally before connecting ChatGPT
+- Creates llm-user with the claude group, separate nsx-mcp and nsx-relay service accounts, workspace ACLs and request/result directories. No sudo access or login passwords are granted.
+- Installs Python, Git, Go, Node.js/npm, Rust/Cargo, C/C++, Clang, CMake, Ninja, XFCE, Chromium and the two Python environments. Optional tools such as pnpm and Fastfetch are separate.
+- Downloads [tunnel-client v0.0.23](https://github.com/openai/tunnel-client/releases/tag/v0.0.23), checks the Linux ZIP against the architecture-specific SHA-256 pinned in manage.py and extracts the standard client and notices. This setup uses the outbound polling client. It does not launch a Cloudflare tunnel.
+- Installs the policy, approval helper, systemd units and readiness check. Checks account IDs, file permissions, boot settings, local MCP image capture and relay readiness. A screenshot is taken and discarded during the test.
 
-From the checkout, run these as an ordinary user with read access to the checkout. The smoke check starts a graphical session and discards the PNG after checking its header.
+| Command | Purpose |
+| --- | --- |
+| `bash install.sh --install` | Default. Refuses existing service identities and conflicting paths. |
+| `bash install.sh --check` | Check health without reinstalling. Older deployments get a limited service and local screenshot check. |
+| `bash install.sh --repair` | Reapply the current checkout, rebuild missing components and recreate missing managed identities using recorded IDs. |
+| `bash install.sh --upgrade` | Apply an operator-reviewed newer checkout to a completed managed installation. Keeps policy and credentials. |
+| `bash install.sh --uninstall` | Stop and disable services, retire installed code and remove the active credential file. Keeps user data and private backups. |
+
+**Before maintenance**, save work, finish jobs and resolve outstanding requests. Repair, upgrade and removal ask for typed confirmation and interrupt desktop and tunnel sessions. These modes require the installer record created by this release. They refuse to take ownership of an older or unrelated VM. See [restore and maintenance](RESTORE.md).
 
 ```bash
-/opt/nsx-dev-vm/venv/bin/python -m unittest -v
-/opt/nsx-dev-vm/venv/bin/python smoke.py
+bash install.sh --check
 ss -ltn | grep ':3001'
 ```
 
-Expect seven local tests, a PNG size of (1280, 800) and a listener on 127.0.0.1 only. The first screen may show XFCE starting. If prompted, select its default panel. The desktop starts on demand and exits after 15 minutes without socket requests. Save work to the workspace before that timeout.
-
-## 3. Create a tunnel you own
-
-1. Open [OpenAI Secure MCP Tunnel instructions](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels/) and follow the Platform tunnel settings link while signed into **your own organization**. Create a dedicated tunnel and associate it only with your intended ChatGPT workspace.
-2. Issue a dedicated runtime key with the minimum tunnel permissions required by your organization. Keep administrative credentials off the VM. Never put the key in chat, in Git or in the graphical session.
-3. Download the matching Linux release from [openai/tunnel-client](https://github.com/openai/tunnel-client/releases/latest). Verify the release using the publisher's verification instructions. Extract the standard tunnel-client executable. The example uses its environment configuration and an HTTP MCP target.
-4. From a separate administrator console, install the verified binary and create a private environment file. Replace the source path below with the path to the executable.
-
-```bash
-install -o root -g root -m 0755 /path/to/tunnel-client /opt/nsx-dev-vm/tunnel/tunnel-client
-/opt/nsx-dev-vm/tunnel/tunnel-client run --help
-touch /etc/dev-vm-tunnel/runtime.env
-chown root:root /etc/dev-vm-tunnel/runtime.env
-chmod 0600 /etc/dev-vm-tunnel/runtime.env
-editor /etc/dev-vm-tunnel/runtime.env
-```
-
-Enter these two lines in the editor. Replace both placeholders locally. The service reads the file using systemd. Do not copy it into the repository.
-
-```ini
-CONTROL_PLANE_API_KEY=REPLACE_WITH_YOUR_RUNTIME_KEY
-CONTROL_PLANE_TUNNEL_ID=REPLACE_WITH_YOUR_TUNNEL_ID
-```
-
-Start the relay and check for successful polling. Inspect logs locally and redact identifiers before sharing.
-
-```bash
-systemctl enable --now dev-vm-stack.target
-systemctl status dev-vm-tunnel.service --no-pager
-journalctl -u dev-vm-tunnel.service -n 25 --no-pager
-```
+Expect a loopback listener and PNG dimensions of 1280 × 800. The desktop starts on demand and exits after 15 minutes without socket requests. If XFCE asks, select its default panel. A successful local check cannot confirm your ChatGPT access list.
 
 ## 4. Manually create your private ChatGPT plugin
 
