@@ -26,14 +26,30 @@ async def check():
         resource = (await c.read_resource(uri)).contents[0]
         assert resource.mimeType == "text/html;profile=mcp-app"
         result = await c.call_tool(name, {})
-        assert not result.isError and result.meta.get("preview",result.meta.get("png")) == result.content[0].data
-        if result.content[0].mimeType == "image/jpeg":
-            assert base64.b64decode(result.content[0].data).startswith(b"\xff\xd8")
-            result = await c.call_tool("desktop_screen", {})
-            assert not result.isError
-        png = base64.b64decode(result.meta.get("preview",result.meta.get("png")), validate=True)
-        assert png.startswith(b"\x89PNG\r\n\x1a\n")
-        print(len(tools), "tools. PNG size", struct.unpack(">II", png[16:24]))
+        width, height = await screenshot_size(c, result)
+        print(len(tools), "tools. PNG size", (width, height))
+
+
+async def screenshot_size(client, result):
+    if result.isError or not result.content or result.content[0].type != "image":
+        raise RuntimeError("No screenshot returned by the viewer")
+    image = result.content[0]
+    meta = result.meta or {}
+    if meta.get("preview", meta.get("png")) != image.data:
+        raise RuntimeError("Viewer metadata missing or different from the image")
+    if image.mimeType == "image/jpeg":
+        jpeg = base64.b64decode(image.data, validate=True)
+        if not (jpeg.startswith(b"\xff\xd8") and jpeg.endswith(b"\xff\xd9")):
+            raise RuntimeError("Invalid JPEG preview")
+        # desktop_screen returns an ordinary MCP image without viewer metadata.
+        raw = await client.call_tool("desktop_screen", {})
+        if raw.isError or not raw.content or raw.content[0].type != "image":
+            raise RuntimeError("Failed to capture lossless screenshot")
+        image = raw.content[0]
+    png = base64.b64decode(image.data, validate=True)
+    if image.mimeType != "image/png" or len(png) < 24 or not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise RuntimeError("Invalid desktop PNG")
+    return struct.unpack(">II", png[16:24])
 
 
 if __name__ == "__main__":
