@@ -484,14 +484,14 @@ def browser_view(action: str = "view", value: str = "") -> dict:
 
 @mcp.tool()
 def desktop_screen() -> Image:
-    """Return a screenshot of the dedicated Dev VM XFCE display. Distinct from Open WebUI and personal sessions."""
+    """Capture the configured Dev VM display. It may be shared with Open WebUI."""
     result = _view_call("screen")
     if result.get("error"): raise RuntimeError(result["error"])
     return Image(data=base64.b64decode(result["png"]),format="png")
 
 @mcp.tool()
 def desktop_action(action: str, x: int = 0, y: int = 0, value: str = "") -> dict:
-    """Operate only the dedicated Dev VM XFCE display. status, terminal, files, click/right_click/move using x and y, key (e.g. ctrl+l), type via value, scroll_up, scroll_down. Inspect desktop_screen first. Check focus and verify the outcome. Never enter secrets."""
+    """Operate the configured Dev VM display. Open WebUI may share it. status, terminal, files, click/right_click/move using x and y, key (e.g. ctrl+l), type via value, scroll_up, scroll_down. Inspect desktop_screen first. Check focus and verify the outcome. Never enter secrets."""
     if action not in ("status","terminal","files","click","right_click","move","key","type","scroll_up","scroll_down"):
         raise ValueError("Invalid desktop action")
     return _view_call(action,value,x,y)
@@ -532,7 +532,7 @@ send("ui/initialize",{appInfo:{name:"NSX Desktop",version:"1.0.0"},appCapabiliti
 @mcp.tool(meta={"ui":{"resourceUri":_SCREEN_URI},"openai/outputTemplate":_SCREEN_URI},
           annotations=ToolAnnotations(readOnlyHint=True,openWorldHint=False))
 def show_desktop_screenshot() -> CallToolResult:
-    """Use when the user asks to see or receive a Dev VM screenshot in chat. Capture only the dedicated XFCE display."""
+    """Use when the user asks to see or receive a Dev VM screenshot in chat. The configured desktop may also be visible in Open WebUI."""
     result = _view_call("screen")
     if result.get("error"): raise RuntimeError(result["error"])
     png = result["png"]

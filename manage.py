@@ -287,7 +287,8 @@ def managed():
 def backup():
     directory(BACKUPS, 0o700)
     out = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=BACKUPS))
-    for f in [*managed(), STATE, POLICY, ENV, BASE / "tunnel/tunnel-client"]:
+    for f in [*managed(), STATE, POLICY, ENV, BASE / "tunnel/tunnel-client",
+              UNITS / "nsx-view.service.d/80-shared-display.conf"]:
         if f.exists():
             require(f.is_file() and not f.is_symlink(), f"Unsafe backup path: {f}")
             target = out / f.relative_to("/")
@@ -430,6 +431,7 @@ def remove(state, out):
             f.unlink(missing_ok=True)
     if BASE.exists():
         shutil.move(str(BASE), str(out / "retired-install"))
+    (UNITS / "nsx-view.service.d/80-shared-display.conf").unlink(missing_ok=True)
     ENV.unlink(missing_ok=True)
     ctl("daemon-reload")
     state["status"] = "removed"

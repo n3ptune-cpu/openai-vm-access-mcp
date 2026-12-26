@@ -84,6 +84,31 @@ Expect a loopback listener and PNG dimensions of 1280 × 800. The desktop starts
 
 [Official connection and refresh instructions](https://developers.openai.com/plugins/deploy/connect-chatgpt/)
 
+## Optional shared desktop with Open WebUI
+
+Standalone mode works without Qwen or Open WebUI. It starts XFCE on Xvfb :97 on demand. To avoid a second XFCE session, operators who already run Open Terminal on this guest can attach to its existing screen instead. No wallpaper, icon set or other theme assets are included or backed up. The existing session controls its own appearance.
+
+**Only share a disposable desktop controlled by the same trusted operator.** Both clients can see the same windows, clipboard and typed input. Use one controller at a time. Never use a personal login session. Shared mode disables PrivateTmp for the graphical worker so it can reach the same Unix display and authority path. It does not expose a new network listener.
+
+1. Start a full XFCE desktop in Open WebUI's Open Terminal as llm-user on this VM. The helper supports same-user Xtigervnc sessions with the Open Terminal temporary Xauthority layout and a running xfdesktop window. A browser-only display is insufficient.
+2. Save work on the old MCP desktop. From an independent root console in a trusted checkout, run one of these commands. This also works on the original legacy deployment without rerunning the installer.
+
+```bash
+bash desktop-mode shared           # requires exactly one matching desktop
+# Or choose the display number shown by your own Open Terminal session
+bash desktop-mode shared :41
+```
+
+3. Ask ChatGPT for desktop_action status and a screenshot. The helper restarts only nsx-view.service. It does not stop Open Terminal, the tunnel or the command worker. A local status check verifies the switch. If status fails, the helper attempts to restore the previous worker and mode file.
+
+The existing session must stay available. There is no automatic fallback to a different display. If the session changes, check its identity and rerun the selector. The MCP helper can idle out after 15 minutes without ending Open Terminal. The Playwright browser remains a separate browser process on the shared display. This option does not merge unrelated Open Terminal sessions. The selection persists through reboot, so start Open Terminal before running screenshot checks.
+
+To return to the independent desktop, run the following command.
+
+```bash
+bash desktop-mode standalone
+```
+
 ## 5. Try it
 
 > Use show_desktop_screenshot to display the Dev VM desktop here.

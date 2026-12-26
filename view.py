@@ -11,13 +11,62 @@ def rpc(action,value='',x=0,y=0):
         line=s.makefile('rb').readline(9_000_000)
         return json.loads(line)
 
-def serve(listener):
+def open_terminal_sessions(proc=Path('/proc')):
+    """Find same-user Open Terminal displays. Never read or copy X cookies."""
+    for folder in proc.iterdir():
+        if not folder.name.isdigit():
+            continue
+        try:
+            if folder.stat().st_uid != os.getuid():
+                continue
+            if (folder/'comm').read_text().strip() != 'Xtigervnc':
+                continue
+            args = (folder/'cmdline').read_bytes().decode().split('\0')
+            display = next(a for a in args if re.fullmatch(r':\d+', a))
+            auth = Path(args[args.index('-auth')+1])
+            if not re.fullmatch(r'/tmp/open-terminal-desktop-[\w-]+/Xauthority', str(auth)):
+                continue
+            if auth.is_symlink() or auth.parent.is_symlink() or not auth.is_file():
+                continue
+            if any(f.stat().st_uid != os.getuid() for f in (auth, auth.parent)):
+                continue
+            yield display, str(auth), int(folder.name)
+        except (OSError, UnicodeError, StopIteration, IndexError, ValueError):
+            continue
+
+
+def shared_session(preferred='auto'):
+    if preferred != 'auto' and not re.fullmatch(r':\d+', preferred):
+        raise ValueError('Expected auto or :N')
+    matches = []
+    for display, auth, pid in open_terminal_sessions():
+        if preferred not in ('auto', display):
+            continue
+        try:
+            result = sp.run(['xdotool','search','--class','^Xfdesktop$'],
+                            env=dict(os.environ, DISPLAY=display, XAUTHORITY=auth),
+                            capture_output=True, timeout=3)
+            if result.returncode == 0 and result.stdout.strip():
+                matches.append((display, auth, pid))
+        except (OSError, sp.TimeoutExpired):
+            continue
+    if len(matches) != 1:
+        raise RuntimeError(f'Found {len(matches)} matching Open Terminal XFCE sessions. '
+                           'Start one in Open WebUI or select a specific :N.')
+    return matches[0]
+
+
+def serve(listener, shared=None):
     from playwright.sync_api import sync_playwright
     pw=pw_start=None
     def tool(*args):
         return sp.check_output(args,timeout=8,stderr=sp.DEVNULL)
     def act(action,value='',x=0,y=0):
         nonlocal pw,pw_start
+        if shared:
+            session, preferred = shared
+            if session != shared_session(preferred):
+                raise RuntimeError('Shared desktop changed. Restart nsx-view.service before continuing.')
         if not isinstance(value,str) or len(value)>4096: raise ValueError('Invalid text length')
         if action=='status':
             return dict(display=os.environ['DISPLAY'],windows=tool('xdotool','getdisplaygeometry').decode().strip())
@@ -28,7 +77,8 @@ def serve(listener):
                 return dict(png=base64.b64encode(p.read_bytes()).decode())
         if action in ('click','right_click','move','type','key','scroll_up','scroll_down','terminal','files'):
             if action in ('click','right_click','move'):
-                if not (0<=x<1280 and 0<=y<800): raise ValueError('Outside 1280x800')
+                width,height=map(int,tool('xdotool','getdisplaygeometry').split())
+                if not (0<=x<width and 0<=y<height): raise ValueError('Outside display bounds')
                 tool('xdotool','mousemove',str(x),str(y))
                 if action!='move': tool('xdotool','click','1' if action=='click' else '3')
             elif action=='type': tool('xdotool','type','--clearmodifiers','--delay','1','--',value)
@@ -71,7 +121,29 @@ def serve(listener):
             except OSError:pass
 
 if __name__=='__main__':
-    if sys.argv[1:]==['--serve']:
+    if sys.argv[1:]==['--probe-shared']:
+        print('Open Terminal XFCE', shared_session(os.getenv('DEV_VM_SHARED_DISPLAY','auto'))[0])
+    elif sys.argv[1:]==['--serve'] and 'DEV_VM_SHARED_DISPLAY' in os.environ:
+        listener=socket.socket(fileno=3)
+        preferred=os.environ['DEV_VM_SHARED_DISPLAY']
+        try:
+            session=shared_session(preferred)
+        except RuntimeError as err:
+            listener.settimeout(10)
+            try:
+                c,_=listener.accept()
+                with c:
+                    c.settimeout(5)
+                    c.makefile('rb').readline(32000)
+                    c.sendall(json.dumps({'error':str(err)}).encode()+b'\n')
+            except OSError:
+                pass
+            sys.exit(0)
+        os.environ['DISPLAY'],os.environ['XAUTHORITY'],_=session
+        listener.settimeout(900)
+        try: serve(listener,(session,preferred))
+        except socket.timeout: pass
+    elif sys.argv[1:]==['--serve']:
         listener=socket.socket(fileno=3)
         import secrets
         os.environ['DISPLAY']=':97'

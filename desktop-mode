@@ -1,0 +1,61 @@
+#!/bin/bash
+# Apply only to the Dev VM graphical worker. Open Terminal manages its own session.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+cd "$(dirname "$0")"
+base=/opt/nsx-dev-vm
+dir=/etc/systemd/system/nsx-view.service.d
+mode_file=$dir/80-shared-display.conf
+mode=${1:-help}
+case "$mode" in
+    shared|standalone) ;;
+    *) echo "Usage: bash desktop-mode shared [auto|:N]  OR  bash desktop-mode standalone"; exit 2 ;;
+esac
+[[ $EUID -eq 0 ]] || { echo 'Run from the VM administrator console.'; exit 1; }
+[[ -f "$base/view.py" && -f /etc/systemd/system/nsx-view.service ]] || exit 1
+[[ ! -L "$dir" && ! -L "$mode_file" ]] || exit 1
+if [[ $mode == shared ]]; then
+    display=${2:-auto}
+    [[ $display == auto || $display =~ ^:[0-9]+$ ]] || exit 2
+    runuser -u llm-user -- env DEV_VM_SHARED_DISPLAY="$display" /usr/bin/python3 -I - --probe-shared <view.py
+fi
+backup=$(mktemp -d /var/backups/dev-view-mode.XXXXXXXX)
+cp -p "$base/view.py" "$backup/"
+if [[ -f $mode_file ]]; then cp -p "$mode_file" "$backup/"; fi
+echo "Saved previous worker settings in $backup"
+restore() {
+    trap - ERR
+    cp -p "$backup/view.py" "$base/view.py"
+    if [[ -f $backup/80-shared-display.conf ]]; then
+        cp -p "$backup/80-shared-display.conf" "$mode_file"
+    else
+        rm -f "$mode_file"
+    fi
+    systemctl daemon-reload
+    systemctl restart nsx-view.service
+}
+trap restore ERR
+if [[ $mode == shared ]]; then
+    install -d -m 0755 "$dir"
+    install -o root -g root -m 0644 view.py "$base/view.py"
+    cat > "$mode_file" <<UNIT
+[Service]
+PrivateTmp=false
+UnsetEnvironment=XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME
+Environment=DEV_VM_SHARED_DISPLAY=$display
+UNIT
+else
+    rm -f "$mode_file"
+fi
+systemctl daemon-reload
+systemctl restart nsx-view.service
+runuser -u llm-user -- env PREFERRED="${display:-auto}" /usr/bin/python3 -I - "$mode" <<'PY'
+import os,runpy,sys
+view=runpy.run_path('/opt/nsx-dev-vm/view.py')
+status=view['rpc']('status')
+expected=':97' if sys.argv[1]=='standalone' else view['shared_session'](os.environ.get('PREFERRED','auto'))[0]
+if status.get('display')!=expected:
+    raise SystemExit('Unexpected worker response. Restoring previous configuration.')
+print('Active display',status['display'],status['windows'])
+PY
+trap - ERR

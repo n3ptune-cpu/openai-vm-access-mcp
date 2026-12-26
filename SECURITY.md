@@ -11,6 +11,10 @@ The source is public. Each deployment belongs to the operator who creates it. Th
 
 See [plugin sharing](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) and [tunnel permissions](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels/).
 
+## Shared desktop access
+
+Sharing a desktop grants both controllers access to the same visible data and input focus, regardless of their separate chat histories. Use it only with trusted operators and an isolated guest. The worker uses the same local account and the existing Open Terminal display authority. It does not transfer an X cookie to the model. Screenshots can include any visible information. An idle MCP worker does not revoke access. To end sharing, run `bash desktop-mode standalone` from the trusted checkout and verify display :97.
+
 ## Trust boundary
 
 This is a single-operator example. Anyone able to invoke the desktop tools can type shell commands. Command review applies only to request_command. The browser can reach whatever the VM can reach. Files, terminal text and screenshots may contain sensitive information or malicious instructions. Check the target window before typing. Never enter real credentials in the agent desktop.
